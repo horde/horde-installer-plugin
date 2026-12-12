@@ -19,7 +19,7 @@ authors:
     active: true
     role: lead
 version:
-  release: 3.7.0-alpha
+  release: 3.7.0-alpha2
   api: 3.0.0
 state:
   release: alpha

@@ -1,4 +1,16 @@
 ---
+3.7.0-alpha2:
+  api: 3.7.0-alpha2
+  state:
+    release: alpha
+    api: alpha
+  date: 2026-12-12
+  license:
+    identifier: MIT
+    uri: https://spdx.org/licenses/MIT.html
+  notes: |-
+    fix: issue #33 malformed autoload-dev when empty
+    chore(release): open FRAMEWORK_6_1 at 3.7.0-alpha
 3.6.1:
   api: 3.6.1
   state:
