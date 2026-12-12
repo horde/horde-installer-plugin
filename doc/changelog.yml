@@ -1,4 +1,14 @@
 ---
+3.6.2:
+  api: 3.6.2
+  state:
+    release: stable
+    api: stable
+  date: 2026-12-12
+  license:
+    identifier: MIT
+    uri: https://spdx.org/licenses/MIT.html
+  notes: 'fix: issue #33 malformed autoload-dev when empty'
 3.6.1:
   api: 3.6.1
   state:
