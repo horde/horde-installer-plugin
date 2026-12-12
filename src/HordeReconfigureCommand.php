@@ -113,6 +113,11 @@ class HordeReconfigureCommand extends BaseCommand
     private function preserveJsonObjects(array $data): array
     {
         $objectFields = [
+            'require',
+            'require-dev',
+            'conflict',
+            'replace',
+            'provide',
             'suggest',
             'autoload',
             'autoload-dev',
@@ -125,6 +130,25 @@ class HordeReconfigureCommand extends BaseCommand
         foreach ($objectFields as $field) {
             if (array_key_exists($field, $data) && $data[$field] === []) {
                 $data[$field] = new stdClass();
+            }
+        }
+
+        // Known nested objects
+        foreach (['autoload', 'autoload-dev'] as $field) {
+            if (!isset($data[$field]) || !is_array($data[$field])) {
+                continue;
+            }
+            foreach (['psr-0', 'psr-4'] as $type) {
+                if (array_key_exists($type, $data[$field]) && $data[$field][$type] === []) {
+                    $data[$field][$type] = new stdClass();
+                }
+            }
+        }
+        if (isset($data['config']) && is_array($data['config'])) {
+            foreach (['platform', 'allow-plugins', 'audit'] as $key) {
+                if (array_key_exists($key, $data['config']) && $data['config'][$key] === []) {
+                    $data['config'][$key] = new stdClass();
+                }
             }
         }
 
