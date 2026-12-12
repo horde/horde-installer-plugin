@@ -9,8 +9,8 @@ use Composer\Factory as ComposerFactory;
 use Composer\Plugin\Capability\CommandProvider as CommandProviderCapability;
 use Composer\Package\Dumper\ArrayDumper;
 use Composer\Json\JsonFile;
+use Composer\Json\JsonValidationException;
 use Composer\Config\JsonConfigSource;
-use stdClass;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
@@ -78,7 +78,14 @@ class HordeReconfigureCommand extends BaseCommand
             $jsonFile = new JsonFile($file);
             $data = $jsonFile->read();
             $data['extra'] = $extra;
-            $data = $this->preserveJsonObjects($data);
+            // read() decodes into associative arrays, which turns every empty
+            // JSON object into []. Restore the objects the document had so the
+            // rewritten file still matches the Composer schema (issue #33).
+            $data = JsonObjectPreserver::restore($data, json_decode((string) file_get_contents($file)));
+            if (!$this->matchesComposerSchema($data, $output)) {
+                $output->writeln('<error>Not writing ' . $file . ' because the result would not be a valid composer.json.</error>');
+                return 1;
+            }
             $jsonFile->write($data);
         }
         $webroot = $extra['horde-registry'][$app][$resource] ?? '/';
@@ -100,58 +107,36 @@ class HordeReconfigureCommand extends BaseCommand
     }
 
     /**
-     * Ensure Composer schema-required object fields remain objects after
-     * round-tripping through json_decode(..., true) / json_encode().
+     * Check that $data would be accepted by Composer as a root composer.json.
      *
-     * json_decode with associative mode converts empty JSON objects {} to
-     * empty PHP arrays []. json_encode then writes [] instead of {},
-     * violating the Composer JSON schema.
+     * Composer validates the root file with the lax schema when it loads it
+     * (Composer\Factory), so a file failing this check locks the user out of
+     * every Composer command, including this one. The data is validated from a
+     * temporary file because Composer 2.2 only offers file based validation.
      *
-     * @param array<string, mixed> $data  The decoded composer.json data
-     * @return array<string, mixed>
+     * @param array<string, mixed> $data  The data about to be written
      */
-    private function preserveJsonObjects(array $data): array
+    private function matchesComposerSchema(array $data, OutputInterface $output): bool
     {
-        $objectFields = [
-            'require',
-            'require-dev',
-            'conflict',
-            'replace',
-            'provide',
-            'suggest',
-            'autoload',
-            'autoload-dev',
-            'config',
-            'scripts',
-            'scripts-aliases',
-            'extra',
-        ];
-
-        foreach ($objectFields as $field) {
-            if (array_key_exists($field, $data) && $data[$field] === []) {
-                $data[$field] = new stdClass();
+        $tempFile = tempnam(sys_get_temp_dir(), 'horde-composer-json-');
+        if ($tempFile === false) {
+            $output->writeln('<warning>Could not create a temporary file to validate composer.json, skipping validation.</warning>');
+            return true;
+        }
+        try {
+            $candidate = new JsonFile($tempFile);
+            $candidate->write($data);
+            $candidate->validateSchema(JsonFile::LAX_SCHEMA);
+        } catch (JsonValidationException $e) {
+            $output->writeln('<error>' . $e->getMessage() . '</error>');
+            foreach ($e->getErrors() as $error) {
+                $output->writeln('<error> - ' . $error . '</error>');
             }
+            return false;
+        } finally {
+            @unlink($tempFile);
         }
 
-        // Known nested objects
-        foreach (['autoload', 'autoload-dev'] as $field) {
-            if (!isset($data[$field]) || !is_array($data[$field])) {
-                continue;
-            }
-            foreach (['psr-0', 'psr-4'] as $type) {
-                if (array_key_exists($type, $data[$field]) && $data[$field][$type] === []) {
-                    $data[$field][$type] = new stdClass();
-                }
-            }
-        }
-        if (isset($data['config']) && is_array($data['config'])) {
-            foreach (['platform', 'allow-plugins', 'audit'] as $key) {
-                if (array_key_exists($key, $data['config']) && $data['config'][$key] === []) {
-                    $data['config'][$key] = new stdClass();
-                }
-            }
-        }
-
-        return $data;
+        return true;
     }
 }
