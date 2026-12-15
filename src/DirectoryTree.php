@@ -51,9 +51,13 @@ class DirectoryTree
 
     public function withVendorDir(string $dir): self
     {
-        $this->vendorDir = '';
-        if ($dir === '' || $dir[0] !== '/') {
-            $this->vendorDir = getcwd();
+        if ($dir === '') {
+            $this->vendorDir = null;
+        } else {
+            $filesystem = new Filesystem();
+            $this->vendorDir = $filesystem->isAbsolutePath($dir)
+                ? $dir
+                : rtrim((string) getcwd(), '/\\') . '/' . $dir;
         }
         return $this;
     }
