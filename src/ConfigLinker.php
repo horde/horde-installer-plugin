@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace Horde\Composer;
 
 use Composer\IO\IOInterface;
+use Composer\Json\JsonFile;
 use DirectoryIterator;
 use Horde\Composer\IOAdapter\FlowIoInterface;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
+use RuntimeException;
 
 class ConfigLinker
 {
@@ -57,11 +59,41 @@ class ConfigLinker
                 continue;
             }
 
-            // First, clean up orphaned symlinks/copies in vendor
-            $this->cleanupVendorConfig($appConfigDir, $targetDir);
+            if ($this->mode === 'copy') {
+                $this->syncCopies($app, $appConfigDir, $targetDir);
+            } else {
+                $this->cleanupVendorConfig($appConfigDir, $targetDir);
+                $this->linkConfigFiles($appConfigDir, $targetDir);
+            }
+        }
+    }
 
-            // Then, link current files from var/config to vendor
-            $this->linkConfigFiles($appConfigDir, $targetDir);
+    private function syncCopies(string $app, string $appConfigDir, string $targetDir): void
+    {
+        $statePath = $this->configDir . '/.horde-config-copies-' . $app . '.json';
+        $lock = fopen($statePath . '.lock', 'c');
+        if ($lock === false) {
+            throw new RuntimeException('Unable to open the config copy lock for ' . $app);
+        }
+
+        try {
+            if (!flock($lock, LOCK_EX)) {
+                throw new RuntimeException('Unable to lock the config copy state for ' . $app);
+            }
+
+            $state = new JsonFile($statePath);
+            $previous = $state->exists() ? $state->read() : [];
+            if (!is_array($previous) || array_filter($previous, static fn($hash) => !is_string($hash))) {
+                throw new RuntimeException('Invalid config copy state for ' . $app);
+            }
+
+            $remaining = $this->cleanupVendorConfig($appConfigDir, $targetDir, $previous);
+            $copies = $this->linkConfigFiles($appConfigDir, $targetDir) + $remaining;
+            if ($copies !== $previous) {
+                $state->write($copies);
+            }
+        } finally {
+            fclose($lock);
         }
     }
 
@@ -73,9 +105,12 @@ class ConfigLinker
      *
      * @param string $appConfigDir var/config/$app directory
      * @param string $targetDir vendor/$vendor/$app/config directory
+     * @param array<array-key, string> $copies Fingerprints of copies made by this plugin
+     * @return array<array-key, string> Fingerprints of copies that are still present
      */
-    private function cleanupVendorConfig(string $appConfigDir, string $targetDir): void
+    private function cleanupVendorConfig(string $appConfigDir, string $targetDir, array $copies = []): array
     {
+        $remaining = [];
         $contentInfo = new RecursiveIteratorIterator(
             new RecursiveDirectoryIterator($targetDir, RecursiveDirectoryIterator::SKIP_DOTS)
         );
@@ -125,9 +160,14 @@ class ConfigLinker
                     }
                     unlink($vendorFile->getPathname());
                 }
-            } elseif (in_array($this->mode, ['copy']) && file_exists($vendorFile->getPathname())) {
-                // In copy mode, remove copied files if source no longer exists
-                if (!file_exists($expectedSource)) {
+            } elseif (isset($copies[$relativeName])
+                && $vendorFile->isFile()
+                && hash_file('sha256', $vendorFile->getPathname()) === $copies[$relativeName]
+            ) {
+                // A missing record or changed contents could mean this is a package file.
+                if (file_exists($expectedSource)) {
+                    $remaining[$relativeName] = $copies[$relativeName];
+                } else {
                     if ($this->io) {
                         $isVerbose = ($this->io instanceof IOInterface) && $this->io->isVerbose();
                         if ($isVerbose) {
@@ -142,10 +182,14 @@ class ConfigLinker
                             }
                         }
                     }
-                    unlink($vendorFile->getPathname());
+                    if (!unlink($vendorFile->getPathname())) {
+                        $remaining[$relativeName] = $copies[$relativeName];
+                    }
                 }
             }
         }
+
+        return $remaining;
     }
 
     /**
@@ -153,9 +197,11 @@ class ConfigLinker
      *
      * @param string $appConfigDir var/config/$app directory
      * @param string $targetDir vendor/$vendor/$app/config directory
+     * @return array<string, string> Fingerprints of newly copied files
      */
-    private function linkConfigFiles(string $appConfigDir, string $targetDir): void
+    private function linkConfigFiles(string $appConfigDir, string $targetDir): array
     {
+        $copies = [];
         // Iterate recursively
         $contentInfo = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($appConfigDir));
         foreach ($contentInfo as $contentItem) {
@@ -216,10 +262,14 @@ class ConfigLinker
 
             if (in_array($this->mode, ['proxy', 'symlink'])) {
                 symlink($sourceName, $linkName);
-            } else {
-                copy($sourceName, $linkName);
+            } elseif (copy($sourceName, $linkName)) {
+                $hash = hash_file('sha256', $linkName);
+                if ($hash !== false) {
+                    $copies[$relativeName] = $hash;
+                }
             }
         }
         // Do not overwrite existing files or links
+        return $copies;
     }
 }
