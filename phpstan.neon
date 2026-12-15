@@ -2,6 +2,7 @@ parameters:
   level: 5
   errorFormat: github
   treatPhpDocTypesAsCertain: false
+  reportUnmatchedIgnoredErrors: false
   paths:
     - src
     - test

@@ -1,4 +1,17 @@
 ---
+3.6.3:
+  api: 3.6.3
+  state:
+    release: stable
+    api: stable
+  date: 2026-12-15
+  license:
+    identifier: MIT
+    uri: https://spdx.org/licenses/MIT.html
+  notes: |-
+    fix: preserve packaged configuration in copy mode
+    fix: preserve configured vendor directory paths
+    fix(reconfigure): keep every empty JSON object when rewriting composer.json
 3.6.2:
   api: 3.6.2
   state:
